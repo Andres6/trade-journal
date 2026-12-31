@@ -97,6 +97,25 @@ db.exec(`
     UNIQUE (user_id, symbol, external_id)
   );
 
+  -- Pictures attached to notes. The files live on disk in data/uploads/notes;
+  -- this row just tracks who owns each one and which note it belongs to.
+  CREATE TABLE IF NOT EXISTS note_images (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    filename TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  -- One row each time a user "closes out" a year (see lib/yearArchive.js).
+  CREATE TABLE IF NOT EXISTS year_closeouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    through_year INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   CREATE TABLE IF NOT EXISTS schwab_tokens (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     access_token TEXT,
@@ -109,6 +128,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_trades_position ON trades(position_id);
   CREATE INDEX IF NOT EXISTS idx_positions_status ON positions(status);
   CREATE INDEX IF NOT EXISTS idx_events_date ON events(user_id, event_date);
+  CREATE INDEX IF NOT EXISTS idx_note_images_note ON note_images(note_id);
   CREATE INDEX IF NOT EXISTS idx_news_published ON news(user_id, published_at);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_events_external
     ON events(user_id, source, external_id) WHERE external_id IS NOT NULL;
@@ -172,7 +192,35 @@ function migrateEvents() {
   }
 }
 
+// --- Migration: notes get a manual sort order and an optional group name ---
+// sort_order is "lowest first". Existing notes are back-filled so they keep
+// their current newest-first order.
+function migrateNotes() {
+  if (!columnExists('notes', 'group_name')) {
+    db.exec('ALTER TABLE notes ADD COLUMN group_name TEXT');
+  }
+  if (!columnExists('notes', 'sort_order')) {
+    db.exec('ALTER TABLE notes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
+    db.exec('UPDATE notes SET sort_order = -id');
+  }
+}
+
+// --- Migration: positions can be archived into a closed-out year ---
+// Archiving only tags rows (archived_year / archive_id); no trade or position
+// data is ever moved or deleted.
+function migrateArchive() {
+  if (!columnExists('positions', 'archived_year')) {
+    db.exec('ALTER TABLE positions ADD COLUMN archived_year INTEGER');
+  }
+  if (!columnExists('positions', 'archive_id')) {
+    db.exec('ALTER TABLE positions ADD COLUMN archive_id INTEGER');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_positions_archived ON positions(user_id, archived_year)');
+}
+
 migrateEvents();
 migrateOwnership();
+migrateNotes();
+migrateArchive();
 
 module.exports = db;
