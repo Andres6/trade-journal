@@ -68,6 +68,12 @@ export default function PositionDetail() {
         </div>
       </div>
 
+      {position.archived_year && (
+        <div className="archived-banner">
+          Archived in {position.archived_year}. Marking it open again returns it to the current period.
+        </div>
+      )}
+
       <div className="table-scroll" style={{ '--table-min-width': '980px' }}>
       <table className="ledger-table">
         <colgroup>

@@ -55,7 +55,7 @@ router.get('/', (req, res) => {
   const rows = db
     .prepare(
       `SELECT * FROM events
-       WHERE user_id = ? AND event_date BETWEEN ? AND ?
+       WHERE user_id = ? AND hidden = 0 AND event_date BETWEEN ? AND ?
        ORDER BY event_date ASC, COALESCE(event_time, '99:99') ASC, id ASC`
     )
     .all(req.session.userId, start, end);
@@ -104,6 +104,7 @@ router.patch('/:id', (req, res) => {
   db.prepare(
     `UPDATE events
      SET event_date = ?, event_time = ?, title = ?, category = ?, symbol = ?, notes = ?,
+         edited = CASE WHEN source = 'manual' THEN edited ELSE 1 END,
          updated_at = datetime('now')
      WHERE id = ?`
   ).run(
@@ -122,10 +123,15 @@ router.patch('/:id', (req, res) => {
 // DELETE /api/events/:id
 router.delete('/:id', (req, res) => {
   const existing = db
-    .prepare('SELECT id FROM events WHERE id = ? AND user_id = ?')
+    .prepare('SELECT id, source FROM events WHERE id = ? AND user_id = ?')
     .get(req.params.id, req.session.userId);
   if (!existing) return res.status(404).json({ error: 'Event not found' });
-  db.prepare('DELETE FROM events WHERE id = ?').run(existing.id);
+  if (existing.source === 'manual') {
+    db.prepare('DELETE FROM events WHERE id = ?').run(existing.id);
+  } else {
+    // Feed events are hidden, not deleted, so the next sync doesn't bring them back.
+    db.prepare("UPDATE events SET hidden = 1, updated_at = datetime('now') WHERE id = ?").run(existing.id);
+  }
   res.json({ ok: true });
 });
 

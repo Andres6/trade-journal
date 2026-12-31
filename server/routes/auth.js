@@ -81,8 +81,13 @@ router.delete('/users/:id', requireAuth, requireAdmin, (req, res) => {
   // Positions/notes reference user_id without ON DELETE CASCADE (added via
   // migration, not the original CREATE TABLE), so clean those up first —
   // trades cascade from their position automatically.
+  const imageFiles = db.prepare('SELECT filename FROM note_images WHERE user_id = ?').all(target.id);
   db.prepare('DELETE FROM positions WHERE user_id = ?').run(target.id);
-  db.prepare('DELETE FROM notes WHERE user_id = ?').run(target.id);
+  db.prepare('DELETE FROM notes WHERE user_id = ?').run(target.id); // note_images rows cascade
+  db.prepare('DELETE FROM year_closeouts WHERE user_id = ?').run(target.id);
+  imageFiles.forEach((f) =>
+    require('fs').unlink(require('path').join(__dirname, '..', 'data', 'uploads', 'notes', f.filename), () => {})
+  );
   db.prepare('DELETE FROM users WHERE id = ?').run(target.id);
   res.json({ ok: true });
 });

@@ -14,6 +14,10 @@ export default function KpiStrip({ summary, metrics }) {
       label: 'Open Positions',
       value: summary.open_positions,
     },
+    closed_positions: {
+      label: 'Closed Positions',
+      value: summary.closed_positions,
+    },
     total_trades: {
       label: 'Total Trades',
       value: summary.total_trades,

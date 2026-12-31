@@ -6,6 +6,7 @@ import { useSortedRows } from '../hooks/useSortedRows.js';
 import SortableTh from '../components/SortableTh.jsx';
 import StatusStamp from '../components/StatusStamp.jsx';
 import KpiStrip from '../components/KpiStrip.jsx';
+import PriorYears from '../components/PriorYears.jsx';
 
 export default function Positions() {
   const navigate = useNavigate();
@@ -21,6 +22,7 @@ export default function Positions() {
   const [creating, setCreating] = useState(false);
   const { sorted, sort, toggleSort, resetSort } = useSortedRows(positions);
   const isOpen = filter === 'open';
+  const isPrior = filter === 'prior';
 
   // If the active sort column is hidden on this tab, fall back to the default sort.
   useEffect(() => {
@@ -28,6 +30,10 @@ export default function Positions() {
   }, [filter]);
 
   function load() {
+    if (filter === 'prior') {
+      setLoading(false); // the Prior years panel loads its own data
+      return;
+    }
     setLoading(true);
     Promise.all([
       api.listPositions(filter === 'all' ? undefined : filter),
@@ -71,10 +77,12 @@ export default function Positions() {
         </button>
       </div>
 
-      <KpiStrip 
-        summary={summary} 
-        metrics={['open_positions', 'total_trades', 'realized_pl', 'unrealized_pl', 'win_rate']} 
-      />
+      {!isPrior && (
+        <KpiStrip
+          summary={summary}
+          metrics={['open_positions', 'total_trades', 'realized_pl', 'unrealized_pl', 'win_rate']}
+        />
+      )}
 
       {showForm && (
         <form className="card form-card" onSubmit={createPosition}>
@@ -105,22 +113,23 @@ export default function Positions() {
       )}
 
       <div className="tabs">
-        {['open', 'closed', 'all'].map((f) => (
+        {['open', 'closed', 'all', 'prior'].map((f) => (
           <button
             key={f}
             className={`tab ${filter === f ? 'active' : ''}`}
             onClick={() => setFilter(f)}
           >
-            {f[0].toUpperCase() + f.slice(1)}
+            {f === 'prior' ? 'Prior years' : f[0].toUpperCase() + f.slice(1)}
           </button>
         ))}
       </div>
 
-      {loading && <p className="muted">Loading…</p>}
-      {!loading && positions.length === 0 && (
+      {isPrior && <PriorYears />}
+      {!isPrior && loading && <p className="muted">Loading…</p>}
+      {!isPrior && !loading && positions.length === 0 && (
         <div className="empty-state">Nothing here yet.</div>
       )}
-      {!loading && positions.length > 0 && (
+      {!isPrior && !loading && positions.length > 0 && (
         <div className="table-scroll" style={{ '--table-min-width': isOpen ? '740px' : '750px' }}>
         <table className="ledger-table">
           <colgroup>

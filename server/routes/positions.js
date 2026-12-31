@@ -1,5 +1,6 @@
 const express = require('express');
 const db = require('../db');
+const yearArchive = require('../lib/yearArchive');
 
 const router = express.Router();
 
@@ -26,19 +27,24 @@ function computePositionTotals(positionId) {
   return { trades: withCostBasis, realized_or_running: running };
 }
 
-// GET /api/positions?status=open|closed
+// GET /api/positions?status=open|closed[&year=2025]
+// Without `year` this returns the CURRENT period (archived positions are left
+// out). With `year` it returns the positions archived into that year.
 router.get('/', (req, res) => {
   const { status } = req.query;
   const userId = req.session.userId;
+  const year = parseInt(req.query.year, 10);
+  const scope = Number.isInteger(year) ? 'archived_year = ?' : 'archived_year IS NULL';
+  const params = Number.isInteger(year) ? [userId, year] : [userId];
   let rows;
   if (status === 'open' || status === 'closed') {
     rows = db
-      .prepare('SELECT * FROM positions WHERE user_id = ? AND status = ? ORDER BY opened_at DESC')
-      .all(userId, status);
+      .prepare(`SELECT * FROM positions WHERE user_id = ? AND ${scope} AND status = ? ORDER BY opened_at DESC`)
+      .all(...params, status);
   } else {
     rows = db
-      .prepare('SELECT * FROM positions WHERE user_id = ? ORDER BY opened_at DESC')
-      .all(userId);
+      .prepare(`SELECT * FROM positions WHERE user_id = ? AND ${scope} ORDER BY opened_at DESC`)
+      .all(...params);
   }
 
   const withTotals = rows.map((p) => {
@@ -82,22 +88,17 @@ router.get('/summary', (req, res) => {
   
   // Get all open positions
   const openPositions = db
-    .prepare("SELECT id FROM positions WHERE user_id = ? AND status = 'open'")
+    .prepare("SELECT id FROM positions WHERE user_id = ? AND archived_year IS NULL AND status = 'open'")
     .all(userId);
 
   const openTradesCount = openPositions.length;
 
   const totalPositions = db
-    .prepare('SELECT COUNT(*) AS c FROM positions WHERE user_id = ?')
+    .prepare('SELECT COUNT(*) AS c FROM positions WHERE user_id = ? AND archived_year IS NULL')
     .get(userId).c;
-  
-  const totalTrades = db
-    .prepare(
-      `SELECT COUNT(*) AS c FROM trades
-       JOIN positions ON positions.id = trades.position_id
-       WHERE positions.user_id = ?`
-    )
-    .get(userId).c;
+
+  // Trades dated after the last closed-out year (everything, if none yet).
+  const totalTrades = yearArchive.currentTradeCount(db, userId);
 
   // Calculate Unrealized P/L from open positions
   let unrealizedPL = 0;
@@ -108,7 +109,7 @@ router.get('/summary', (req, res) => {
 
   // Calculate Realized P/L and Win Rate from closed positions
   const closedIds = db
-    .prepare("SELECT id FROM positions WHERE user_id = ? AND status = 'closed'")
+    .prepare("SELECT id FROM positions WHERE user_id = ? AND archived_year IS NULL AND status = 'closed'")
     .all(userId)
     .map((r) => r.id);
   
@@ -130,6 +131,40 @@ router.get('/summary', (req, res) => {
     closed_positions: closedIds.length,
     win_rate: winRate,
   });
+});
+
+// ---- Year close-out / prior years (these must stay above /:id) ----
+
+// GET /api/positions/years  -> prior-year stats, current-period stats, last close-out
+router.get('/years', (req, res) => {
+  res.json(yearArchive.overview(db, req.session.userId));
+});
+
+function parseYear(v) {
+  const y = parseInt(v, 10);
+  return Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : null;
+}
+
+// GET /api/positions/archive-preview?year=2026  -> what a close-out would do (changes nothing)
+router.get('/archive-preview', (req, res) => {
+  const year = parseYear(req.query.year);
+  if (!year) return res.status(400).json({ error: 'A valid year is required' });
+  res.json(yearArchive.preview(db, req.session.userId, year));
+});
+
+// POST /api/positions/archive  { year }
+router.post('/archive', (req, res) => {
+  const year = parseYear(req.body?.year);
+  if (!year) return res.status(400).json({ error: 'A valid year is required' });
+  const result = yearArchive.closeOut(db, req.session.userId, year);
+  res.json({ ok: true, through_year: year, ...result });
+});
+
+// POST /api/positions/unarchive  -> undo the most recent close-out
+router.post('/unarchive', (req, res) => {
+  const result = yearArchive.undoLast(db, req.session.userId);
+  if (!result) return res.status(404).json({ error: 'Nothing to undo' });
+  res.json({ ok: true, ...result });
 });
 
 // GET /api/positions/:id
@@ -194,6 +229,11 @@ router.patch('/:id', (req, res) => {
     `UPDATE positions SET status = ?, comment = ?, closing_remarks = ?, symbol = ?, closed_at = ?, updated_at = datetime('now')
      WHERE id = ?`
   ).run(next.status, next.comment, next.closing_remarks, next.symbol, next.closed_at, position.id);
+
+  // Re-opening a position that was archived puts it back in the current period.
+  if (next.status === 'open' && position.archived_year) {
+    db.prepare('UPDATE positions SET archived_year = NULL, archive_id = NULL WHERE id = ?').run(position.id);
+  }
 
   res.json(db.prepare('SELECT * FROM positions WHERE id = ?').get(position.id));
 });

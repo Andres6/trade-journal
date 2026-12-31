@@ -30,12 +30,23 @@ export const api = {
   deleteUser: (id) => request(`/auth/users/${id}`, { method: 'DELETE' }),
 
   // positions
-  listPositions: (status) => request(`/positions${status ? `?status=${status}` : ''}`),
+  listPositions: (status, year) => {
+    const q = [];
+    if (status) q.push(`status=${status}`);
+    if (year) q.push(`year=${year}`);
+    return request(`/positions${q.length ? `?${q.join('&')}` : ''}`);
+  },
   getPosition: (id) => request(`/positions/${id}`),
   createPosition: (data) => request('/positions', { method: 'POST', body: JSON.stringify(data) }),
   updatePosition: (id, data) => request(`/positions/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deletePosition: (id) => request(`/positions/${id}`, { method: 'DELETE' }),
   summary: () => request('/positions/summary'),
+
+  // year close-out / prior years
+  priorYears: () => request('/positions/years'),
+  archivePreview: (year) => request(`/positions/archive-preview?year=${year}`),
+  archiveYear: (year) => request('/positions/archive', { method: 'POST', body: JSON.stringify({ year }) }),
+  undoArchive: () => request('/positions/unarchive', { method: 'POST' }),
 
   // trades
   parseOrderText: (text) => request('/trades/parse', { method: 'POST', body: JSON.stringify({ text }) }),
@@ -48,6 +59,25 @@ export const api = {
   createNote: (data) => request('/notes', { method: 'POST', body: JSON.stringify(data) }),
   updateNote: (id, data) => request(`/notes/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteNote: (id) => request(`/notes/${id}`, { method: 'DELETE' }),
+  reorderNotes: (items) => request('/notes/reorder', { method: 'POST', body: JSON.stringify({ items }) }),
+  noteImageUrl: (imageId) => `${API_BASE}/notes/images/${imageId}`,
+  deleteNoteImage: (imageId) => request(`/notes/images/${imageId}`, { method: 'DELETE' }),
+  // Raw bytes, not JSON — so this skips the JSON request() helper.
+  uploadNoteImage: async (noteId, blob) => {
+    const res = await fetch(`${API_BASE}/notes/${noteId}/images`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': blob.type },
+      body: blob,
+    });
+    const body = res.headers.get('content-type')?.includes('application/json') ? await res.json() : null;
+    if (!res.ok) {
+      throw new Error(
+        body?.error || (res.status === 413 ? 'Picture is too large for the server' : `Upload failed (${res.status})`)
+      );
+    }
+    return body;
+  },
 
   // calendar events
   listEvents: (start, end) => request(`/events?start=${start}&end=${end}`),
